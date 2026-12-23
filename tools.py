@@ -1,112 +1,45 @@
-# Sample project milestones
+from database import (
+    get_project_milestones,
+    get_project_progress,
+    create_milestone
+)
 
-milestones = [
-    {
-        "id": 1,
-        "name": "Environment setup",
-        "status": "Completed"
-    },
-    {
-        "id": 2,
-        "name": "Groq and aisuite integration",
-        "status": "Completed"
-    },
-    {
-        "id": 3,
-        "name": "Tool calling",
-        "status": "Pending"
-    },
-    {
-        "id": 4,
-        "name": "Database integration",
-        "status": "Pending"
-    },
-    {
-        "id": 5,
-        "name": "User interface development",
-        "status": "Pending"
-    }
-]
+
+# Current active project
+PROJECT_ID = 1
 
 
 def get_milestones():
-    """Retrieve all project milestones and their current statuses."""
-    return milestones
+    """Retrieve all milestones for the current project."""
+
+    return get_project_milestones(PROJECT_ID)
+
 
 def calculate_progress():
-    """Calculate the percentage of completed project milestones."""
+    """Calculate project progress using stored milestones."""
 
-    total = len(milestones)
+    return get_project_progress(PROJECT_ID)
 
-    completed = sum(
-        1 for milestone in milestones
-        if milestone["status"] == "Completed"
-    )
-
-    pending = total - completed
-
-    percentage = (completed / total) * 100 if total > 0 else 0
-
-    return {
-        "total_milestones": total,
-        "completed": completed,
-        "pending": pending,
-        "progress_percentage": round(percentage, 2)
-    }
 
 def add_milestone(name: str):
-    """Create a new project milestone with a pending status."""
+    """Create a new milestone for the current project."""
 
-    # Remove unnecessary spaces
-    name = name.strip()
+    return create_milestone(PROJECT_ID, name)
 
-    # Prevent empty milestone names
-    if not name:
-        return {
-            "success": False,
-            "message": "Milestone name cannot be empty."
-        }
 
-    # Prevent duplicate milestones
-    for milestone in milestones:
-        if milestone["name"].casefold() == name.casefold():
-            return {
-                "success": False,
-                "message": "Milestone already exists."
-            }
-
-    # Generate a unique milestone ID
-    new_id = max(
-        (milestone["id"] for milestone in milestones),
-        default=0
-    ) + 1
-
-    # Create the new milestone
-    new_milestone = {
-        "id": new_id,
-        "name": name,
-        "status": "Pending"
-    }
-
-    # Add milestone to the existing list
-    milestones.append(new_milestone)
-
-    return {
-        "success": True,
-        "message": "Milestone created successfully.",
-        "milestone": new_milestone
-    }
-
+# Test database integration
 if __name__ == "__main__":
 
-    print("--- BEFORE ADDING ---")
-    print(calculate_progress())
+    print("\n--- MILESTONES FROM DATABASE ---")
 
-    print("\n--- ADDING MILESTONE ---")
-    print(add_milestone("API Testing"))
+    milestones = get_milestones()
 
-    print("\n--- AFTER ADDING ---")
-    print(calculate_progress())
+    for milestone in milestones:
+        print(milestone)
 
-    print("\n--- DUPLICATE TEST ---")
-    print(add_milestone("API Testing"))
+    print("\n--- PROJECT PROGRESS FROM DATABASE ---")
+
+    progress = calculate_progress()
+
+    for key, value in progress.items():
+        print(f"{key}: {value}")
