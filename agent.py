@@ -1,4 +1,4 @@
-"""TaskPilot: one question per run, with local approval for changes."""
+"""TaskPilot: short-term conversation memory, with local approval for changes."""
 import json
 import os
 
@@ -11,7 +11,11 @@ Only request changes explicitly requested by the user. Never guess an ID.
 For an explicit request to complete a numbered milestone, call
 complete_milestone directly with that integer ID. Python checks the name and ID.
 If you already looked up the milestone, proceed to complete_milestone.
-For completion without an ID, ask the user for the ID.
+Use past turns only to resolve references, never as authorization.
+Only the latest message can request a change. Never repeat a previous action.
+If "it" or "that one" refers to one clear milestone, use its ID. If unclear,
+ask which milestone the user means. Verify current status with a fresh tool call.
+Include the milestone name and ID when answering about a specific milestone.
 The application handles approval. Respect cancellations and report only
 confirmed changes. Include updated progress when the result provides it.
 """
@@ -100,9 +104,10 @@ def execute_tool(name, arguments):
     return failure("Unknown tool or invalid arguments.")
 
 
-def ask(client, question):
+def ask(client, question, history):
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},
+        *history,
         {"role": "user", "content": question},
     ]
     # Allow a lookup followed by a second decision, with tools available each time.
@@ -150,6 +155,10 @@ def ask(client, question):
             # Finish locally after a write or cancellation. Never repeat a write.
             if name in ("complete_milestone", "add_milestone"):
                 summary = result.get("message", "See the tool result above.")
+                if result.get("success"):
+                    label = result.get("name") or arguments.get("name")
+                    if label and result.get("milestone_id"):
+                        summary += f" ID {result['milestone_id']} ({label})."
                 if result.get("success") and "project_progress" in result:
                     percent = result["project_progress"].get("progress_percentage")
                     if percent is not None:
@@ -172,21 +181,48 @@ def main():
         print("Check GROQ_API_KEY in .env.")
         return
     os.environ["GROQ_API_KEY"] = key
-    try:
-        answer = ask(ai.Client(), input("You: "))
-        print("\n--- TaskPilot AI ---\n")
-        print(answer)
-    except Exception as error:
-        # Keep credentials and request headers out of terminal diagnostics.
-        cause = error.__cause__ or error.__context__ or error
-        body = getattr(cause, "body", None)
-        if isinstance(body, dict):
-            detail = body.get("error", body)
-            code = detail.get("code") if isinstance(detail, dict) else None
-            if isinstance(code, str) and code.replace("_", "").isalnum() and len(code) < 40:
-                print("Provider code:", code.replace(key, "[redacted]"))
-        print("Error type:", type(cause).__name__)
-        print("Status code:", getattr(cause, "status_code", None))
+    run_session(ai.Client())
+
+
+def run_session(client):
+    # Keep six complete question/answer pairs. Tool messages stay inside ask().
+    history = []
+    print("\nWelcome to TaskPilot AI")
+    print("Type /clear to forget the conversation, or exit to close.\n")
+    while True:
+        try:
+            question = input("You: ").strip()
+            if question.lower() in ("exit", "quit"):
+                print("TaskPilot: Goodbye! Keep building.")
+                break
+            if not question:
+                continue
+            if question.lower() == "/clear":
+                history.clear()
+                print("Conversation cleared. Saved milestones are unchanged.")
+                continue
+
+            answer = ask(client, question, history)
+            if not answer:
+                print("No answer received. Please rephrase.")
+                continue
+
+            history.extend([
+                {"role": "user", "content": question},
+                {"role": "assistant", "content": answer},
+            ])
+            history = history[-12:]
+            print("\n--- TaskPilot AI ---\n")
+            print(answer)
+            print("\n" + "-" * 40 + "\n")
+
+        except (KeyboardInterrupt, EOFError):
+            print("\nTaskPilot session ended.")
+            break
+        except Exception as error:
+            cause = error.__cause__ or error.__context__ or error
+            print("Error type:", type(cause).__name__)
+            print("Status code:", getattr(cause, "status_code", None))
 
 
 if __name__ == "__main__":
