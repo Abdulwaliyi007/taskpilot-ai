@@ -1,7 +1,8 @@
 from database import (
     get_project_milestones,
     get_project_progress,
-    create_milestone
+    create_milestone,
+    complete_milestone as db_complete_milestone
 )
 
 
@@ -26,20 +27,39 @@ def add_milestone(name: str):
 
     return create_milestone(PROJECT_ID, name)
 
+def complete_milestone(milestone_id: int):
+    """Mark a specific project milestone as completed."""
+
+    # Validate the milestone ID
+    if type(milestone_id) is not int or milestone_id <= 0:
+        return {
+            "success": False,
+            "message": "Milestone ID must be a positive integer."
+        }
+
+    # Update the database
+    result = db_complete_milestone(
+        PROJECT_ID,
+        milestone_id
+    )
+
+    # Include updated progress if successful
+    if result["success"]:
+        result["project_progress"] = calculate_progress()
+
+    return result
 
 # Test database integration
 if __name__ == "__main__":
 
-    print("\n--- MILESTONES FROM DATABASE ---")
+    print("\n--- CURRENT PROJECT PROGRESS ---")
+    print(calculate_progress())
 
-    milestones = get_milestones()
+    print("\n--- TESTING INVALID ID ---")
+    print(complete_milestone(-1))
 
-    for milestone in milestones:
-        print(milestone)
+    print("\n--- TESTING NONEXISTENT MILESTONE ---")
+    print(complete_milestone(999))
 
-    print("\n--- PROJECT PROGRESS FROM DATABASE ---")
-
-    progress = calculate_progress()
-
-    for key, value in progress.items():
-        print(f"{key}: {value}")
+    print("\n--- TESTING ALREADY COMPLETED MILESTONE ---")
+    print(complete_milestone(1))

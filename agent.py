@@ -1,254 +1,193 @@
-import os
+"""TaskPilot: one question per run, with local approval for changes."""
 import json
-import aisuite as ai
-from dotenv import load_dotenv
-from tools import get_milestones, calculate_progress, add_milestone
+import os
 
-# Load environment variables
-load_dotenv(override=True)
-
-api_key = os.getenv("GROQ_API_KEY", "").strip()
-
-if not api_key:
-    raise ValueError("Groq API key is missing")
-
-os.environ["GROQ_API_KEY"] = api_key
-
-# Initialize AI client
-client = ai.Client()
+from tools import add_milestone, calculate_progress, complete_milestone, get_milestones
 
 MODEL = "groq:openai/gpt-oss-20b"
+SYSTEM_PROMPT = """
+You are TaskPilot, an AI project manager. Use tools for project facts.
+Only request changes explicitly requested by the user. Never guess an ID.
+For an explicit request to complete a numbered milestone, call
+complete_milestone directly with that integer ID. Python checks the name and ID.
+If you already looked up the milestone, proceed to complete_milestone.
+For completion without an ID, ask the user for the ID.
+The application handles approval. Respect cancellations and report only
+confirmed changes. Include updated progress when the result provides it.
+"""
 
-#register available functions
-available_tools = {
-    "get_milestones": get_milestones,
-    "calculate_progress": calculate_progress,
-    "add_milestone": add_milestone
-}
-# Define available tools
-# Define tools available to the AI
-tools = [
-    {
+
+def tool_schema(name, description, properties):
+    return {
         "type": "function",
         "function": {
-            "name": "get_milestones",
-            "description": (
-                "Retrieve all project milestones, "
-                "their names, IDs and current statuses."
-            ),
+            "name": name,
+            "description": description,
             "parameters": {
                 "type": "object",
-                "properties": {},
-                "required": []
-            }
-        }
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "calculate_progress",
-            "description": (
-                "Calculate project completion percentage, "
-                "total milestones, completed milestones "
-                "and pending milestones."
-            ),
-            "parameters": {
-                "type": "object",
-                "properties": {},
-                "required": []
-            }
-        }
-    }
-]
-
-# Register the add_milestone tool
-tools.append({
-    "type": "function",
-    "function": {
-        "name": "add_milestone",
-        "description": (
-            "Create a new project milestone when the user "
-            "explicitly requests one."
-        ),
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "name": {
-                    "type": "string",
-                    "description": "The name of the new milestone."
-                }
+                "properties": properties,
+                "required": list(properties),
+                "additionalProperties": False,
             },
-            "required": ["name"],
-            "additionalProperties": False
-        }
+        },
     }
-})
 
-# Define conversation
-# Get the user's question
-user_question = input("You: ")
 
-# Define conversation
-messages = [
-    {
-        "role": "system",
-        "content": """
-        You are TaskPilot, an intelligent AI project manager.
-
-        You have access to three tools:
-
-        1. get_milestones:
-           Retrieve existing milestones and their statuses.
-
-        2. calculate_progress:
-           Calculate project completion percentage.
-
-        3. add_milestone:
-           Create a new project milestone.
-
-        Rules:
-        - Select the appropriate tool for each request.
-        - Never invent project information.
-        - Only request a new milestone when explicitly asked.
-        - Ask for clarification if the milestone name is missing.
-        - The application handles user approval.
-        - Never claim an action succeeded unless the tool confirms it.
-        - Respect cancelled operations.
-        """
-    },
-    {
-        "role": "user",
-        "content": user_question
-    }
+tools = [
+    tool_schema("get_milestones", "List milestone IDs, names and statuses.", {}),
+    tool_schema("calculate_progress", "Get progress percentage and counts.", {}),
+    tool_schema("add_milestone", "Create a milestone by name.",
+                {"name": {"type": "string"}}),
+    tool_schema("complete_milestone", "Complete a milestone by its numeric ID.",
+                {"milestone_id": {"type": "integer", "minimum": 1}}),
 ]
-try:
-    # Step 1: Ask the AI which tool to use
-    response = client.chat.completions.create(
-        model=MODEL,
-        messages=messages,
-        tools=tools,
-        include_reasoning=False
-    )
 
-    message = response.choices[0].message
 
-    # Step 2: Check whether the AI requested a tool
-    if message.tool_calls:
+def failure(message):
+    return {"success": False, "message": message}
 
-        # Rebuild the message using supported fields only
+
+def approved():
+    return input("Do you approve this action? (yes/no): ").strip().lower() == "yes"
+
+
+def request_add(arguments):
+    name = arguments.get("name")
+    if set(arguments) != {"name"} or not isinstance(name, str):
+        return failure("Expected a milestone name.")
+    if not name.strip() or not name.isprintable():
+        return failure("Invalid milestone name.")
+
+    print("\n--- APPROVAL REQUIRED ---")
+    print("New milestone:", name.strip())
+    if not approved():
+        return failure("Operation cancelled by user.")
+    return add_milestone(name.strip())
+
+
+def request_completion(arguments):
+    milestone_id = arguments.get("milestone_id")
+    if set(arguments) != {"milestone_id"} or type(milestone_id) is not int or milestone_id < 1:
+        return failure("Expected a positive integer milestone ID.")
+
+    milestone = next((m for m in get_milestones() if m["id"] == milestone_id), None)
+    if milestone is None:
+        return failure("Milestone not found.")
+    if milestone["status"] == "Completed":
+        return failure("Milestone already completed.")
+
+    print("\n--- APPROVAL REQUIRED ---")
+    print("Milestone ID:", milestone_id)
+    print("Name:", milestone["name"])
+    print("Current status:", milestone["status"])
+    print("New status: Completed")
+    if not approved():
+        return failure("Operation cancelled by user.")
+    return complete_milestone(milestone_id)
+
+
+def execute_tool(name, arguments):
+    if not isinstance(arguments, dict):
+        return failure("Expected a JSON object.")
+    if name == "add_milestone":
+        return request_add(arguments)
+    if name == "complete_milestone":
+        return request_completion(arguments)
+    if name == "get_milestones" and not arguments:
+        return get_milestones()
+    if name == "calculate_progress" and not arguments:
+        return calculate_progress()
+    return failure("Unknown tool or invalid arguments.")
+
+
+def ask(client, question):
+    messages = [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content": question},
+    ]
+    # Allow a lookup followed by a second decision, with tools available each time.
+    seen = set()
+    for turn in range(1, 4):
+        print(f"Groq request {turn}")
+        response = client.chat.completions.create(
+            model=MODEL, messages=messages, tools=tools, include_reasoning=False
+        )
+        message = response.choices[0].message
+        if not message.tool_calls:
+            return message.content
+
+        calls = [
+            {
+                "id": call.id,
+                "type": "function",
+                "function": {
+                    "name": call.function.name,
+                    "arguments": call.function.arguments or "{}",
+                },
+            }
+            for call in message.tool_calls
+        ]
         messages.append({
-            "role": "assistant",
-            "content": message.content or "",
-            "tool_calls": [
-                {
-                    "id": call.id,
-                    "type": "function",
-                    "function": {
-                        "name": call.function.name,
-                        "arguments": call.function.arguments
-                    }
-                }
-                for call in message.tool_calls
-            ]
+            "role": "assistant", "content": message.content or "", "tool_calls": calls
         })
 
-        # Step 3: Execute the requested tool
-                
-        for call in message.tool_calls:
-            tool_name = call.function.name.strip()
+        for call in calls:
+            function = call["function"]
+            name = function["name"]
+            print("AI requested tool:", name)
+            try:
+                arguments = json.loads(function["arguments"])
+            except (json.JSONDecodeError, TypeError):
+                return "Invalid arguments. Stopped before executing this tool."
 
-            # convert JSON arguments into a Python dictionary
-            arguments = json.loads(call.function.arguments or "{}")
-
-            print(f"\nAI requested tool: {tool_name}")
-            print(f"Arguments: {arguments}")
-
-            # Validate the requested tool
-            if tool_name not in available_tools:
-                raise ValueError(f"Unknown tool: {tool_name}")
-
-            if not isinstance(arguments, dict):
-                raise ValueError("Invalid tool arguments")
-
-            # Human approval for actions that modify data
-            if tool_name == "add_milestone":
-
-                name = arguments.get("name")
-
-                if (
-                    set(arguments) != {"name"}
-                    or not isinstance(name, str)
-                    or not name.strip()
-                    or not name.isprintable()
-                ):
-                    result = {
-                        "success": False,
-                        "message": "Invalid milestone name."
-                    }
-
-                else:
-                    print("\n--- APPROVAL REQUIRED ---")
-                    print(f"New milestone: {name.strip()}")
-
-                    approval = input(
-                        "Do you approve this action? (yes/no): "
-                    ).strip().lower()
-
-                    if approval == "yes":
-                        result = available_tools[tool_name](**arguments)
-                    else:
-                        result = {
-                            "success": False,
-                            "message": "Operation cancelled by user."
-                        }
-
-            else:
-                # Execute read-only tools
-                result = available_tools[tool_name]()
-
+            signature = (name, json.dumps(arguments, sort_keys=True))
+            if signature in seen:
+                return "Stopped a repeated request. No changes made."
+            seen.add(signature)
+            result = execute_tool(name, arguments)
             print("Tool result:", result)
 
-            # Step 4: Return results to the AI
+            # Finish locally after a write or cancellation. Never repeat a write.
+            if name in ("complete_milestone", "add_milestone"):
+                summary = result.get("message", "See the tool result above.")
+                if result.get("success") and "project_progress" in result:
+                    percent = result["project_progress"].get("progress_percentage")
+                    if percent is not None:
+                        summary += f" Progress: {percent}%."
+                return summary
+
             messages.append({
-                "role": "tool",
-                "tool_call_id": call.id,
-                "content": json.dumps(result)
+                "role": "tool", "tool_call_id": call["id"], "content": json.dumps(result)
             })
+    return "Request limit reached. No changes made."
 
-        # Step 5: Generate the final answer
-        final_response = client.chat.completions.create(
-            model=MODEL,
-            messages=messages,
-            include_reasoning=False
-        )
 
+def main():
+    import aisuite as ai
+    from dotenv import load_dotenv
+
+    load_dotenv(override=True)
+    key = os.getenv("GROQ_API_KEY", "").strip()
+    if not key or any(char.isspace() for char in key):
+        print("Check GROQ_API_KEY in .env.")
+        return
+    os.environ["GROQ_API_KEY"] = key
+    try:
+        answer = ask(ai.Client(), input("You: "))
         print("\n--- TaskPilot AI ---\n")
-        print(final_response.choices[0].message.content)
-
-    else:
-        print("No tool was called.")
-        print(message.content)
-
-except ValueError as error:
-    print("ValueError detected")
-    print("Details:", str(error).replace(api_key, "[REDACTED]"))
-
-except NameError as error:
-    print("Missing name:", error.name)
-    print("Details:", str(error))
-
-except Exception as error:
-    cause = error.__cause__ or error.__context__
-    print("Error type:", type(error).__name__)
-
-    if cause:
+        print(answer)
+    except Exception as error:
+        # Keep credentials and request headers out of terminal diagnostics.
+        cause = error.__cause__ or error.__context__ or error
+        body = getattr(cause, "body", None)
+        if isinstance(body, dict):
+            detail = body.get("error", body)
+            code = detail.get("code") if isinstance(detail, dict) else None
+            if isinstance(code, str) and code.replace("_", "").isalnum() and len(code) < 40:
+                print("Provider code:", code.replace(key, "[redacted]"))
+        print("Error type:", type(cause).__name__)
         print("Status code:", getattr(cause, "status_code", None))
 
-        body = getattr(cause, "body", None)
 
-        if isinstance(body, dict):
-            details = body.get("error", body)
-
-            if isinstance(details, dict):
-                message = details.get("message", "Unknown error")
-                print("Details:", str(message).replace(api_key, "[REDACTED]"))
+if __name__ == "__main__":
+    main()
