@@ -1,4 +1,5 @@
 from database import (
+    get_projects,
     get_project_milestones,
     get_project_progress,
     create_milestone,
@@ -48,6 +49,55 @@ def complete_milestone(milestone_id: int):
         result["project_progress"] = calculate_progress()
 
     return result
+def list_projects():
+    """Retrieve all available projects."""
+
+    return get_projects()
+
+
+def switch_project(project_id):
+    """Change the active project."""
+
+    global PROJECT_ID
+
+    projects = get_projects()
+
+    project = next(
+        (
+            p for p in projects
+            if p["id"] == project_id
+        ),
+        None
+    )
+
+    if project is None:
+        return {
+            "success": False,
+            "message": "Project not found."
+        }
+
+    PROJECT_ID = project_id
+
+    return {
+        "success": True,
+        "message": "Project switched successfully.",
+        "project_id": PROJECT_ID,
+        "project_name": project["name"]
+    }
+
+
+def get_current_project():
+    """Retrieve the currently selected project."""
+
+    projects = get_projects()
+
+    return next(
+        (
+            p for p in projects
+            if p["id"] == PROJECT_ID
+        ),
+        None
+    )
 
 # Test database integration
 if __name__ == "__main__":

@@ -1,6 +1,14 @@
 """TaskPilot: short-term conversation memory, with local approval for changes."""
+from tools import (
+    list_projects,
+    switch_project,
+    get_current_project
+)
+
+from planner import main as run_planner
 import json
 import os
+
 
 from tools import add_milestone, calculate_progress, complete_milestone, get_milestones
 
@@ -185,45 +193,174 @@ def main():
 
 
 def run_session(client):
-    # Keep six complete question/answer pairs. Tool messages stay inside ask().
+
     history = []
-    print("\nWelcome to TaskPilot AI")
-    print("Type /clear to forget the conversation, or exit to close.\n")
+
+    print("\n====================================")
+    print("          TASKPILOT AI")
+    print("    AI Project Management Agent")
+    print("====================================")
+
+    print("\nAvailable commands:")
+    print("/projects  - List all projects")
+    print("/use ID    - Switch project")
+    print("/current   - Show active project")
+    print("/plan      - Generate a project plan")
+    print("/clear     - Clear conversation history")
+    print("/help      - Show available commands")
+    print("exit       - Close application")
+
     while True:
+
         try:
-            question = input("You: ").strip()
-            if question.lower() in ("exit", "quit"):
-                print("TaskPilot: Goodbye! Keep building.")
-                break
+            question = input("\nYou: ").strip()
+
             if not question:
                 continue
-            if question.lower() == "/clear":
+
+            command = question.lower()
+
+            # Exit application
+            if command in ("exit", "quit"):
+                print("\nTaskPilot: Goodbye! Keep building.")
+                break
+
+            # Clear conversation
+            if command == "/clear":
                 history.clear()
-                print("Conversation cleared. Saved milestones are unchanged.")
+                print("Conversation history cleared.")
                 continue
 
+            # Display available projects
+            if command == "/projects":
+
+                projects = list_projects()
+
+                print("\n--- AVAILABLE PROJECTS ---")
+
+                for project in projects:
+                    print(
+                        f"ID: {project['id']} | "
+                        f"{project['name']} | "
+                        f"{project['status']}"
+                    )
+
+                if not projects:
+                    print("No projects available.")
+
+                continue
+
+            # Display current project
+            if command == "/current":
+
+                project = get_current_project()
+
+                if project:
+                    print(
+                        f"Active project: {project['name']} "
+                        f"(ID: {project['id']})"
+                    )
+                else:
+                    print("No active project.")
+
+                continue
+
+            # Switch project
+            if command == "/use" or command.startswith("/use "):
+
+                parts = command.split()
+
+                if len(parts) != 2 or not parts[1].isdigit():
+                    print("Usage: /use 2")
+                    continue
+
+                project_id = int(parts[1])
+
+                result = switch_project(project_id)
+
+                if result["success"]:
+
+                    history.clear()
+
+                    print(
+                        f"Switched to: {result['project_name']}"
+                    )
+
+                else:
+                    print(result["message"])
+
+                continue
+
+            # Generate a new project plan
+            if command == "/plan":
+
+                run_planner()
+
+                print("\nUse /projects to view your projects.")
+                print("Use /use ID to switch projects.")
+
+                continue
+
+            # Display help
+            if command == "/help":
+
+                print("\n/projects - List projects")
+                print("/use ID - Switch project")
+                print("/current - Active project")
+                print("/plan - Generate project plan")
+                print("/clear - Clear chat history")
+                print("exit - Close application")
+
+                continue
+
+            if command.startswith("/"):
+                print("Unknown command. Type /help.")
+                continue
+
+            # Process natural language requests
             answer = ask(client, question, history)
+
             if not answer:
-                print("No answer received. Please rephrase.")
+                print("No response received.")
                 continue
 
+            # Update conversational memory
             history.extend([
-                {"role": "user", "content": question},
-                {"role": "assistant", "content": answer},
+                {
+                    "role": "user",
+                    "content": question
+                },
+                {
+                    "role": "assistant",
+                    "content": answer
+                }
             ])
+
+            # Keep the last six exchanges
             history = history[-12:]
+
             print("\n--- TaskPilot AI ---\n")
             print(answer)
-            print("\n" + "-" * 40 + "\n")
+            print("\n" + "-" * 40)
 
         except (KeyboardInterrupt, EOFError):
             print("\nTaskPilot session ended.")
             break
-        except Exception as error:
-            cause = error.__cause__ or error.__context__ or error
-            print("Error type:", type(cause).__name__)
-            print("Status code:", getattr(cause, "status_code", None))
 
+        except Exception as error:
+
+            cause = (
+                error.__cause__
+                or error.__context__
+                or error
+            )
+
+            print("Error type:", type(cause).__name__)
+
+            print(
+                "Status code:",
+                getattr(cause, "status_code", None)
+            )
 
 if __name__ == "__main__":
     main()
