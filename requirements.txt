@@ -1,2 +1,3 @@
 aisuite[groq,mcp]
 python-dotenv
+pytest
