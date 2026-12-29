@@ -239,3 +239,41 @@ def test_project_progress(
     assert progress["pending"] == total - completed
     assert progress["in_progress"] == 0
     assert progress["progress_percentage"] == expected_percentage
+
+def test_reopen_milestone(test_db):
+
+    project = database.create_project("Test Project")
+
+    project_id = project["project_id"]
+
+    milestone = database.create_milestone(
+        project_id,
+        "API Testing"
+    )
+
+    milestone_id = milestone["milestone_id"]
+
+    database.complete_milestone(
+        project_id,
+        milestone_id
+    )
+
+    result = database.reopen_milestone(
+        project_id,
+        milestone_id
+    )
+
+    assert result["success"] is True
+    assert result["status"] == "Pending"
+
+    milestones = database.get_project_milestones(
+        project_id
+    )
+
+    assert milestones[0]["status"] == "Pending"
+
+    progress = database.get_project_progress(
+        project_id
+    )
+
+    assert progress["progress_percentage"] == 0
