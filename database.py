@@ -266,6 +266,57 @@ def get_project_progress(project_id):
             "in_progress": result["in_progress"],
             "progress_percentage": round(percentage, 2)
         }
+
+def reopen_milestone(project_id, milestone_id):
+    """Change a completed milestone back to Pending."""
+
+    with closing(get_connection()) as conn:
+
+        conn.row_factory = sqlite3.Row
+
+        milestone = conn.execute("""
+            SELECT id, name, status
+            FROM milestones
+            WHERE id = ? AND project_id = ?
+        """, (milestone_id, project_id)).fetchone()
+
+        if milestone is None:
+            return {
+                "success": False,
+                "message": "Milestone not found."
+            }
+
+        if milestone["status"] != "Completed":
+            return {
+                "success": False,
+                "message": "Milestone is not completed."
+            }
+
+        cursor = conn.execute("""
+            UPDATE milestones
+            SET status = 'Pending',
+                completed_at = NULL
+            WHERE id = ?
+            AND project_id = ?
+            AND status = 'Completed'
+        """, (milestone_id, project_id))
+
+        conn.commit()
+
+        if cursor.rowcount == 0:
+            return {
+                "success": False,
+                "message": "Milestone status has changed."
+            }
+
+        return {
+            "success": True,
+            "message": "Milestone reopened successfully.",
+            "milestone_id": milestone_id,
+            "name": milestone["name"],
+            "status": "Pending"
+        }
+    
 # Run database initialization
 if __name__ == "__main__":
 
