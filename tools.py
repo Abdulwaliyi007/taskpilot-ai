@@ -1,112 +1,115 @@
-# Sample project milestones
+from database import (
+    get_projects,
+    get_project_milestones,
+    get_project_progress,
+    create_milestone,
+    complete_milestone as db_complete_milestone
+)
 
-milestones = [
-    {
-        "id": 1,
-        "name": "Environment setup",
-        "status": "Completed"
-    },
-    {
-        "id": 2,
-        "name": "Groq and aisuite integration",
-        "status": "Completed"
-    },
-    {
-        "id": 3,
-        "name": "Tool calling",
-        "status": "Pending"
-    },
-    {
-        "id": 4,
-        "name": "Database integration",
-        "status": "Pending"
-    },
-    {
-        "id": 5,
-        "name": "User interface development",
-        "status": "Pending"
-    }
-]
+
+# Current active project
+PROJECT_ID = 1
 
 
 def get_milestones():
-    """Retrieve all project milestones and their current statuses."""
-    return milestones
+    """Retrieve all milestones for the current project."""
+
+    return get_project_milestones(PROJECT_ID)
+
 
 def calculate_progress():
-    """Calculate the percentage of completed project milestones."""
+    """Calculate project progress using stored milestones."""
 
-    total = len(milestones)
+    return get_project_progress(PROJECT_ID)
 
-    completed = sum(
-        1 for milestone in milestones
-        if milestone["status"] == "Completed"
-    )
-
-    pending = total - completed
-
-    percentage = (completed / total) * 100 if total > 0 else 0
-
-    return {
-        "total_milestones": total,
-        "completed": completed,
-        "pending": pending,
-        "progress_percentage": round(percentage, 2)
-    }
 
 def add_milestone(name: str):
-    """Create a new project milestone with a pending status."""
+    """Create a new milestone for the current project."""
 
-    # Remove unnecessary spaces
-    name = name.strip()
+    return create_milestone(PROJECT_ID, name)
 
-    # Prevent empty milestone names
-    if not name:
+def complete_milestone(milestone_id: int):
+    """Mark a specific project milestone as completed."""
+
+    # Validate the milestone ID
+    if type(milestone_id) is not int or milestone_id <= 0:
         return {
             "success": False,
-            "message": "Milestone name cannot be empty."
+            "message": "Milestone ID must be a positive integer."
         }
 
-    # Prevent duplicate milestones
-    for milestone in milestones:
-        if milestone["name"].casefold() == name.casefold():
-            return {
-                "success": False,
-                "message": "Milestone already exists."
-            }
+    # Update the database
+    result = db_complete_milestone(
+        PROJECT_ID,
+        milestone_id
+    )
 
-    # Generate a unique milestone ID
-    new_id = max(
-        (milestone["id"] for milestone in milestones),
-        default=0
-    ) + 1
+    # Include updated progress if successful
+    if result["success"]:
+        result["project_progress"] = calculate_progress()
 
-    # Create the new milestone
-    new_milestone = {
-        "id": new_id,
-        "name": name,
-        "status": "Pending"
-    }
+    return result
+def list_projects():
+    """Retrieve all available projects."""
 
-    # Add milestone to the existing list
-    milestones.append(new_milestone)
+    return get_projects()
+
+
+def switch_project(project_id):
+    """Change the active project."""
+
+    global PROJECT_ID
+
+    projects = get_projects()
+
+    project = next(
+        (
+            p for p in projects
+            if p["id"] == project_id
+        ),
+        None
+    )
+
+    if project is None:
+        return {
+            "success": False,
+            "message": "Project not found."
+        }
+
+    PROJECT_ID = project_id
 
     return {
         "success": True,
-        "message": "Milestone created successfully.",
-        "milestone": new_milestone
+        "message": "Project switched successfully.",
+        "project_id": PROJECT_ID,
+        "project_name": project["name"]
     }
 
+
+def get_current_project():
+    """Retrieve the currently selected project."""
+
+    projects = get_projects()
+
+    return next(
+        (
+            p for p in projects
+            if p["id"] == PROJECT_ID
+        ),
+        None
+    )
+
+# Test database integration
 if __name__ == "__main__":
 
-    print("--- BEFORE ADDING ---")
+    print("\n--- CURRENT PROJECT PROGRESS ---")
     print(calculate_progress())
 
-    print("\n--- ADDING MILESTONE ---")
-    print(add_milestone("API Testing"))
+    print("\n--- TESTING INVALID ID ---")
+    print(complete_milestone(-1))
 
-    print("\n--- AFTER ADDING ---")
-    print(calculate_progress())
+    print("\n--- TESTING NONEXISTENT MILESTONE ---")
+    print(complete_milestone(999))
 
-    print("\n--- DUPLICATE TEST ---")
-    print(add_milestone("API Testing"))
+    print("\n--- TESTING ALREADY COMPLETED MILESTONE ---")
+    print(complete_milestone(1))

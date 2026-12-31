@@ -1,2 +1,5 @@
 aisuite[groq,mcp]
 python-dotenv
+pytest
+streamlit
+plotly

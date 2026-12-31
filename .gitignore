@@ -11,3 +11,10 @@ __pycache__/
 
 # VS Code settings
 .vscode/
+# SQLite database files
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
